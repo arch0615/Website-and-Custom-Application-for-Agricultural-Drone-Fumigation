@@ -1,0 +1,113 @@
+# Production overlay. Use with:
+#   docker compose -f docker-compose.yml -f infra/docker-compose.prod.yml up -d
+#
+# Differences from development: production build targets, no source mounts, no
+# reload, restart policies, resource limits and a reverse proxy terminating TLS.
+
+services:
+  db:
+    restart: always
+    ports: []          # never expose the database publicly
+    environment:
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    command: >
+      postgres
+      -c shared_buffers=512MB
+      -c effective_cache_size=1536MB
+      -c work_mem=16MB
+      -c maintenance_work_mem=128MB
+      -c max_connections=100
+      -c log_min_duration_statement=500
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+
+  redis:
+    restart: always
+    ports: []
+
+  minio:
+    restart: always
+    ports:
+      - "127.0.0.1:9000:9000"
+
+  mailhog:
+    profiles: ["dev-only"]   # production uses a real SMTP relay
+
+  api:
+    build:
+      target: production
+    restart: always
+    command: >
+      uvicorn app.main:app --host 0.0.0.0 --port 8000
+      --workers 4 --proxy-headers --forwarded-allow-ips '*'
+    volumes: []
+    ports: []
+    environment:
+      ENVIRONMENT: production
+      DEBUG: "false"
+      COOKIE_SECURE: "true"
+      COOKIE_SAMESITE: strict
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+  worker:
+    build:
+      target: production
+    restart: always
+    command: celery -A app.workers.celery_app.celery_app worker --loglevel=INFO --concurrency=4
+    volumes: []
+    environment:
+      ENVIRONMENT: production
+      DEBUG: "false"
+
+  beat:
+    build:
+      context: ../apps/api
+      dockerfile: Dockerfile
+      target: production
+    restart: always
+    command: celery -A app.workers.celery_app.celery_app beat --loglevel=INFO
+    env_file: ../.env
+    environment:
+      POSTGRES_SERVER: db
+      CELERY_BROKER_URL: redis://redis:6379/1
+    depends_on:
+      - redis
+      - db
+
+  web:
+    build:
+      target: production
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL}
+        NEXT_PUBLIC_SITE_NAME: ${NEXT_PUBLIC_SITE_NAME}
+    restart: always
+    command: npm run start
+    volumes: []
+    ports: []
+    environment:
+      NODE_ENV: production
+      INTERNAL_API_URL: http://api:8000
+
+  proxy:
+    image: caddy:2-alpine
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+      - api
+
+volumes:
+  caddy_data:
+  caddy_config:

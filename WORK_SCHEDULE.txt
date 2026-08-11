@@ -1,0 +1,1036 @@
+================================================================================
+WORK SCHEDULE — WEB BUILD
+Drone Agricultural Spraying: Promotional Site + Custom Web Application (MVP)
+================================================================================
+Document version : 1.0
+Date             : 2026-08-08
+Scope            : WEB ONLY (browser-delivered). No native mobile app.
+Duration         : 18 weeks (90 working days), 1 full-stack developer
+================================================================================
+
+
+--------------------------------------------------------------------------------
+0. SCOPE AND DECISIONS LOCKED
+--------------------------------------------------------------------------------
+
+IN SCOPE
+  A) Promotional website ......... Home, Services, Gallery (photo + video),
+                                   Contact / Quote request form, legal pages.
+  B) Web application (MVP) ....... Authentication, multi-tenant organizations,
+                                   parcels, prescription maps, spray jobs,
+                                   execution tracking, treatment register,
+                                   summary metrics dashboard.
+  C) Delivery artifacts .......... Docker + deploy scripts, README, admin guide,
+                                   explainer video, private Git repo, linting,
+                                   documentation.
+
+OUT OF SCOPE (roadmap — architecture must not block them)
+  - Automated flight/route planning
+  - Real-time drone telemetry and live monitoring
+  - Advanced analytics / BI reporting
+  - Native iOS/Android applications
+  - Offline-first PWA sync (mobile web is responsive, but online-required)
+
+LOCKED DECISIONS
+  Backend ......... FastAPI (Python 3.12) + SQLAlchemy 2.x + Alembic
+  Database ........ PostgreSQL 16 + PostGIS 3.4
+  Frontend ........ Next.js 15 (App Router, React 19, TypeScript)
+  Tenancy ......... Multi-tenant from day one. Internal team AND client logins.
+  Compliance ...... Treatment register (legal traceability) IS in MVP scope.
+  Styling ......... Tailwind CSS + a small in-house component library
+  Maps ............ MapLibre GL JS + Turf.js (client), Shapely/GeoPandas (server)
+  Storage ......... S3-compatible object storage, presigned uploads
+  Queue ........... Redis + Celery worker (file parsing, exports, email)
+  Auth ............ Argon2id, JWT access (15 min) + rotating refresh cookie
+  CI/CD ........... GitHub Actions -> Docker images -> target host
+
+SCHEDULING PRINCIPLE
+  Infrastructure and "leftover" work is NOT parked in a separate phase at the
+  end. Every phase bundles its own setup, migration, test, doc and polish tasks
+  together with its feature work, so each phase ends in a demonstrable,
+  deployed, documented state. Phase 8 is hardening and handover only — it must
+  never become a dumping ground for unfinished features.
+
+VELOCITY ASSUMPTIONS
+  - 1 developer, 5 working days per week, ~6 productive hours/day.
+  - Client review turnaround assumed <= 2 business days. Longer reviews push
+    the schedule day-for-day.
+  - Content (copy, photos, videos, logo, brand colours) supplied by client by
+    end of Week 2. See RISK R-04.
+
+
+--------------------------------------------------------------------------------
+1. PHASE OVERVIEW
+--------------------------------------------------------------------------------
+
+  PH  WEEKS   NAME                                            MILESTONE
+  --  ------  ----------------------------------------------  --------------------
+  0   1       Foundation, repo, environments, design tokens   M0 CI green, deploys
+  1   2-4     Promotional website (public)                    M1 Site live (staging)
+  2   5-6     Auth, organizations, users, RBAC                M2 Login works
+  3   7-9     Parcels (geospatial CRUD)                       M3 Draw + import plots
+  4   10-11   Prescription maps (upload, parse, visualize)    M4 Map ingest works
+  5   12-14   Spray jobs + execution tracking                 M5 Job lifecycle
+  6   15      Treatment register + compliance export          M6 Legal register
+  7   16      Dashboard, metrics, notifications, search       M7 Feature complete
+  8   17-18   Hardening, security, deploy, docs, video        M8 HANDOVER
+
+  Billing milestones suggested at M1 (25%), M3 (25%), M5 (25%), M8 (25%).
+
+
+================================================================================
+PHASE 0 — FOUNDATION  (Week 1)
+================================================================================
+Goal: an empty but fully wired system that builds, tests, lints and deploys.
+Nothing here is throwaway; the pipeline built now carries all 18 weeks.
+
+WEEK 1
+  Day 1 — Repository and tooling
+    [ ] Create private Git repo; branch strategy (main / develop / feat-*)
+    [ ] Monorepo layout:
+          apps/web        Next.js frontend
+          apps/api        FastAPI backend
+          apps/worker     Celery worker (shares api package)
+          packages/ui     shared React components
+          packages/types  OpenAPI-generated TS client
+          infra/          docker, compose, deploy scripts
+          docs/           architecture, ADRs, admin guide
+    [ ] Root README skeleton, LICENSE, .gitignore, .editorconfig
+    [ ] Conventional Commits + commitlint + husky pre-commit hooks
+
+  Day 2 — Code quality gates (non-negotiable requirement in brief)
+    [ ] Backend: ruff (lint+format), mypy strict, pytest + pytest-cov
+    [ ] Frontend: ESLint (next/core-web-vitals), Prettier, TypeScript strict
+    [ ] Pre-commit runs: format, lint, type-check on staged files
+    [ ] pytest and vitest/jest smoke tests that assert the harness runs
+
+  Day 3 — Local environment
+    [ ] docker-compose.yml: postgres+postgis, redis, minio, api, worker, web
+    [ ] .env.example with every variable documented
+    [ ] Makefile: make up / down / migrate / seed / test / lint / logs
+    [ ] Alembic initialized; first migration enables postgis + uuid-ossp
+    [ ] Health endpoints: GET /health (liveness), GET /health/ready (db+redis)
+
+  Day 4 — CI/CD
+    [ ] GitHub Actions: lint -> type-check -> test -> build images
+    [ ] Dependency + secret scanning (pip-audit, npm audit, gitleaks)
+    [ ] Staging deploy on merge to develop; production deploy on tag
+    [ ] Sentry (or equivalent) wired into web, api and worker
+
+  Day 5 — Design tokens and app shell
+    [ ] Extract brand palette, typography scale, spacing scale from client brand
+    [ ] Tailwind config generated FROM the tokens (single source of truth)
+    [ ] packages/ui: Button, Input, Select, Textarea, Checkbox, Radio, Badge,
+        Card, Modal, Drawer, Toast, Table, Tabs, Spinner, EmptyState, Pagination
+    [ ] Accessibility baseline: focus rings, aria labels, colour contrast >= 4.5:1
+    [ ] Deploy an empty app to staging to prove the whole chain end-to-end
+
+PHASE 0 ACCEPTANCE
+  - `make up` gives a working stack on a clean machine in under 5 minutes.
+  - A trivial PR runs CI green and auto-deploys to staging.
+  - README documents setup from zero.
+
+
+================================================================================
+PHASE 1 — PROMOTIONAL WEBSITE  (Weeks 2-4)
+================================================================================
+Goal: the public-facing site, statically rendered, fast, responsive, indexed.
+This phase ships first because it is the client's visible deliverable and it
+unblocks their marketing while the app is built.
+
+WEEK 2 — Content model and core pages
+  Day 1 — Content architecture
+    [ ] Decide content source: MDX in-repo (default) vs headless CMS
+        Recommendation: MDX + frontmatter for launch; CMS only if the client
+        insists on self-editing (adds 4-5 days — see RISK R-05).
+    [ ] Content schemas: Service, GalleryItem, Testimonial, FAQ, LegalPage
+    [ ] Shared layout: Header (sticky, mobile drawer), Footer, skip-to-content
+    [ ] Navigation, active states, mobile hamburger menu, keyboard operable
+
+  Day 2-3 — Home page
+    [ ] Hero: headline, subheadline, primary CTA "Solicitar presupuesto"
+    [ ] Value proposition block (3-4 benefits with icons)
+    [ ] "How it works" 3-step process section
+    [ ] Featured services grid (pulls from Service content)
+    [ ] Social proof: testimonials carousel, client logos, certifications
+    [ ] Coverage area section with a static map of served regions
+    [ ] Final CTA band + contact shortcuts (phone, WhatsApp, email)
+
+  Day 4-5 — Services
+    [ ] /servicios index: card grid of all services
+    [ ] /servicios/[slug] detail template: description, crops served, benefits,
+        pricing model, process, FAQ accordion, CTA to quote form
+    [ ] Cross-links between related services
+    [ ] Structured data: Service + Organization JSON-LD
+
+WEEK 3 — Gallery, forms, legal
+  Day 1-2 — Gallery (photo + video)
+    [ ] /galeria with filter by service type / crop / region
+    [ ] Responsive masonry grid, lazy loading, blur placeholders
+    [ ] next/image with AVIF+WebP, explicit sizes to prevent layout shift
+    [ ] Lightbox: keyboard nav, swipe on touch, focus trap, ESC to close
+    [ ] VIDEO: external streaming provider (Mux / Cloudinary / Bunny) with
+        poster frames and lazy iframe facade. Do NOT self-host raw MP4 —
+        it breaks the load-speed requirement. See RISK R-02.
+    [ ] Per-item detail: caption, location, date, drone model, area treated
+
+  Day 3-4 — Quote / contact form  (CRUD: Lead entity, public create)
+    [ ] Multi-step form, progress indicator, state preserved between steps:
+          Step 1  Contact: name, email, phone, preferred contact method
+          Step 2  Property: municipality/province, crop type, approx. hectares
+          Step 3  Service: service type, desired date window, notes
+          Step 4  Consent: privacy policy checkbox (GDPR), marketing opt-in
+    [ ] Client validation (zod + react-hook-form) mirrored by server validation
+    [ ] Anti-spam: honeypot field + timing check + Cloudflare Turnstile
+    [ ] Rate limit by IP (server side, Redis token bucket)
+    [ ] POST /api/v1/leads — persists Lead, returns reference number
+    [ ] Transactional email: confirmation to farmer, notification to team
+    [ ] Success page with reference number; graceful error state with retry
+    [ ] Optional file upload (plot sketch / existing map) via presigned URL
+
+  Day 5 — Legal and trust pages
+    [ ] /aviso-legal, /politica-privacidad, /politica-cookies, /terminos
+    [ ] Cookie consent banner: granular, no non-essential cookies before consent
+    [ ] /sobre-nosotros: team, certifications, licences, insurance, fleet
+    [ ] /contacto: address, map embed, hours, direct channels
+
+WEEK 4 — Performance, SEO, responsive QA, launch
+  Day 1 — SEO
+    [ ] Per-page metadata, canonical URLs, OpenGraph + Twitter cards
+    [ ] Dynamic OG image generation for services and gallery items
+    [ ] sitemap.xml, robots.txt, JSON-LD (Organization, LocalBusiness, FAQ,
+        BreadcrumbList, Service)
+    [ ] Spanish-first copy; i18n routing scaffolded even if only one locale now
+    [ ] Google Search Console + privacy-respecting analytics (Plausible/Umami)
+
+  Day 2 — Performance budget enforcement
+    [ ] Targets: LCP < 2.0s, CLS < 0.05, INP < 200ms, TBT < 200ms on 4G mobile
+    [ ] Static generation / ISR for all public routes; zero client JS where
+        no interactivity exists (React Server Components)
+    [ ] Font subsetting, self-hosted woff2, font-display: swap
+    [ ] Route-level code splitting; audit bundle with @next/bundle-analyzer
+    [ ] Cache headers, immutable asset hashing, CDN in front
+    [ ] Lighthouse CI in the pipeline; build FAILS if score drops below budget
+
+  Day 3 — Responsive and cross-browser QA
+    [ ] Breakpoints verified: 320, 375, 414, 768, 1024, 1280, 1536, 1920
+    [ ] Real devices: low-end Android, iPhone SE, iPad, desktop
+    [ ] Browsers: Chrome, Safari (iOS + macOS), Firefox, Edge
+    [ ] Sunlight-readability pass: contrast, tap targets >= 44px (field use)
+    [ ] Landscape orientation, dynamic type / 200% zoom
+
+  Day 4 — Accessibility
+    [ ] axe-core automated pass, zero critical violations
+    [ ] Manual keyboard-only traversal of every page and the full form
+    [ ] Screen reader spot-check (NVDA or VoiceOver)
+    [ ] prefers-reduced-motion respected on all animations
+
+  Day 5 — MILESTONE M1
+    [ ] Client walkthrough on staging; log feedback as issues
+    [ ] Fix blockers; defer cosmetic items to the Phase 8 polish buffer
+    [ ] Production DNS/TLS prepared; site can go live independently of the app
+
+PHASE 1 ACCEPTANCE
+  - All public pages render, are responsive, and pass the performance budget.
+  - A quote submission creates a Lead, emails both parties, and is retrievable.
+  - Lighthouse mobile: Performance >= 90, Accessibility >= 95, SEO >= 95.
+
+
+================================================================================
+PHASE 2 — AUTH, ORGANIZATIONS, USERS, RBAC  (Weeks 5-6)
+================================================================================
+Goal: the security backbone. Everything after this depends on it, so it is
+built once, correctly, and tested hard.
+
+WEEK 5 — Identity and access
+  Day 1 — Schema and migrations
+    [ ] Tables: organizations, users, memberships, refresh_tokens,
+        password_reset_tokens, invitations, audit_log
+    [ ] Roles: SUPERADMIN (us), ORG_ADMIN, OPERATOR (pilot), CLIENT, VIEWER
+    [ ] Every tenant-owned table carries organization_id NOT NULL + index
+    [ ] Soft delete (deleted_at) convention on all business entities
+    [ ] created_at / updated_at / created_by / updated_by on all tables
+
+  Day 2 — Authentication core
+    [ ] Argon2id password hashing with tuned parameters
+    [ ] POST /auth/login — email + password, returns access JWT (15 min)
+        and sets rotating refresh token in httpOnly/Secure/SameSite=Strict cookie
+    [ ] POST /auth/refresh — rotation with reuse detection (revoke family)
+    [ ] POST /auth/logout — revoke refresh token
+    [ ] Login rate limiting + progressive lockout after failed attempts
+    [ ] Generic error messages (no account enumeration)
+
+  Day 3 — Account lifecycle
+    [ ] POST /auth/forgot-password, POST /auth/reset-password (single-use,
+        time-limited tokens, invalidate all sessions on reset)
+    [ ] Email verification flow for new accounts
+    [ ] Invitation flow: org admin invites by email -> token -> set password
+    [ ] Optional TOTP 2FA for ORG_ADMIN and OPERATOR (recommended, +1 day)
+
+  Day 4 — Authorization enforcement
+    [ ] FastAPI dependency `get_current_user` -> resolves user + org + role
+    [ ] Permission matrix as declarative code, enforced in the service layer
+    [ ] Tenant scoping enforced at the repository layer: every query filtered
+        by organization_id. NEVER rely on the UI to hide data.
+    [ ] Cross-tenant access test suite: for each endpoint, assert that org A
+        cannot read/update/delete org B's rows (403/404, never 200)
+    [ ] Audit log written on login, permission change, and all destructive ops
+
+  Day 5 — Frontend auth
+    [ ] /login, /forgot-password, /reset-password, /accept-invitation screens
+    [ ] Next.js middleware protecting /app/* routes; role-aware redirects
+    [ ] Auth context, silent refresh, session expiry warning, idle timeout
+    [ ] Authenticated app shell: sidebar nav, org switcher (SUPERADMIN),
+        user menu, breadcrumbs, responsive collapse to bottom nav on mobile
+
+WEEK 6 — Organization and user management (full CRUD)
+  Day 1-2 — ORGANIZATION CRUD
+    CREATE  POST   /orgs              SUPERADMIN only; also created when a Lead
+                                      is converted to a customer
+    READ    GET    /orgs/{id}         own org only (SUPERADMIN: any)
+    LIST    GET    /orgs              SUPERADMIN only; search + pagination
+    UPDATE  PATCH  /orgs/{id}         ORG_ADMIN: name, fiscal ID, address,
+                                      billing contact, logo, timezone, units
+    DELETE  DELETE /orgs/{id}         SUPERADMIN, soft delete, cascades to
+                                      deactivating all memberships
+    UI      Organization settings page; logo upload; confirmation modal on
+            destructive actions naming the org to be typed
+
+  Day 3 — USER / MEMBERSHIP CRUD
+    CREATE  POST   /users/invite      ORG_ADMIN; email + role
+    READ    GET    /users/{id}        self, or ORG_ADMIN within same org
+    LIST    GET    /users             filter by role/status, search, paginate
+    UPDATE  PATCH  /users/{id}        profile (self); role + status (ORG_ADMIN)
+    DELETE  DELETE /users/{id}        deactivate (soft); cannot remove the last
+                                      ORG_ADMIN; cannot self-delete
+    EXTRA   POST   /users/{id}/resend-invite, POST /users/me/change-password
+    UI      Users table with role badges, status chips, invite modal, row
+            actions, empty state, bulk deactivate
+
+  Day 4 — LEAD CRUD (closes the loop with the website form)
+    CREATE  (public, built in Phase 1)
+    READ    GET    /leads/{id}
+    LIST    GET    /leads             filter by status/date/service, search,
+                                      sort, paginate
+    UPDATE  PATCH  /leads/{id}        status: NEW -> CONTACTED -> QUOTED ->
+                                      WON | LOST; assignee; internal notes
+    DELETE  DELETE /leads/{id}        soft delete, ORG_ADMIN only
+    ACTION  POST   /leads/{id}/convert  -> creates Organization + CLIENT user
+                                          + invitation, links origin lead
+    UI      Leads inbox: list, detail drawer, status pipeline, notes timeline,
+            "Convert to customer" wizard
+
+  Day 5 — MILESTONE M2 + hardening
+    [ ] Security headers: CSP (no unsafe-inline), HSTS, X-Frame-Options,
+        X-Content-Type-Options, Referrer-Policy, Permissions-Policy
+    [ ] CORS locked to known origins; CSRF protection on cookie-auth routes
+    [ ] Test coverage on auth >= 90%; all cross-tenant tests green
+    [ ] Document the permission matrix in docs/security.md
+
+PHASE 2 ACCEPTANCE
+  - A client user logs in and sees only their organization's data.
+  - Every endpoint rejects cross-tenant access, proven by automated tests.
+  - Full user lifecycle works: invite -> accept -> use -> deactivate.
+
+
+================================================================================
+PHASE 3 — PARCELS (GEOSPATIAL CRUD)  (Weeks 7-9)
+================================================================================
+Goal: the app's foundational entity. A parcel is a polygon, not a text field.
+This phase carries the highest UI complexity in the project.
+
+WEEK 7 — Geospatial backend and map foundation
+  Day 1 — Schema
+    [ ] parcels: id, organization_id, name, code, geometry (POLYGON, SRID 4326),
+        centroid (POINT, generated), area_ha (generated from geography),
+        crop_type, crop_variety, planting_date, irrigation_type, owner_name,
+        cadastral_ref (SIGPAC), municipality, province, notes, status,
+        created_at/updated_at/deleted_at
+    [ ] parcel_zones: optional sub-polygons (buffer zones, exclusion areas,
+        watercourse setbacks) — required for compliance in Phase 6
+    [ ] GiST spatial indexes on geometry and centroid
+    [ ] Validation: geometry must be valid (ST_IsValid), non-self-intersecting,
+        closed ring, within a sane area range, in a supported region
+
+  Day 2 — Geometry service layer
+    [ ] Shapely/GeoPandas helpers: validate, repair (ST_MakeValid), simplify,
+        compute area in hectares, compute centroid, compute bounding box
+    [ ] Overlap detection: warn when a new parcel intersects an existing one
+    [ ] CRS handling: accept common input CRS, always store EPSG:4326
+    [ ] Unit tests with real polygon fixtures, including pathological inputs
+
+  Day 3-4 — Map component (packages/ui)
+    [ ] MapLibre GL wrapper: base layers (satellite / street / terrain toggle)
+    [ ] Draw mode: click-to-place vertices, drag to edit, delete vertex,
+        undo/redo, snap-to-vertex, live area readout while drawing
+    [ ] Measure tools: distance and area
+    [ ] Geolocation ("centre on me") for field use
+    [ ] Layer control, opacity slider, fullscreen, scale bar
+    [ ] Performance: cluster/simplify when rendering many parcels at low zoom
+
+  Day 5 — Import pipeline (async, via Celery)
+    [ ] POST /parcels/import — presigned upload, then worker job
+    [ ] Formats: GeoJSON, KML/KMZ, Shapefile (.zip), GPX
+    [ ] Field mapping UI: map source attributes -> parcel fields
+    [ ] Preview on map before commit; per-feature accept/reject
+    [ ] Import report: created / skipped / failed with reasons
+    [ ] GET /imports/{id} for polling status; progress bar in UI
+
+WEEK 8 — PARCEL CRUD (complete)
+  Day 1 — CREATE
+    POST /parcels
+      - Path A: draw polygon on map
+      - Path B: import from file (Week 7 Day 5)
+      - Path C: enter cadastral/SIGPAC reference (if a lookup source exists)
+      - Path D: duplicate an existing parcel
+      Server: validate + repair geometry, compute area, detect overlaps,
+              enforce org quota, write audit entry
+      UI:     full-screen map editor, side panel form, autosave draft,
+              unsaved-changes guard
+
+  Day 2 — READ and LIST
+    GET /parcels/{id}
+      Detail view: map with the polygon, attribute panel, computed area,
+      linked prescription maps, job history timeline, treatment history,
+      attached documents/photos
+    GET /parcels
+      - Table view: name, code, crop, area, municipality, last job, status
+      - Map view: all parcels rendered, click to select, hover tooltip
+      - Filters: crop type, municipality/province, status, area range,
+        created date range, has-active-job
+      - Search: name, code, cadastral ref, owner (trigram index)
+      - Sort: name, area, created, last activity
+      - Pagination: cursor-based, page size selector
+      - Saved views per user
+      - Bounding-box query param so the map only fetches what's visible
+
+  Day 3 — UPDATE
+    PATCH /parcels/{id}          attribute edits
+    PUT   /parcels/{id}/geometry  geometry edit, re-validates and recomputes
+      - Geometry versioning: keep prior geometry so historical jobs still
+        reference the shape that was actually treated (important legally)
+      - Warn when editing a parcel that has active or completed jobs
+      - Optimistic concurrency via updated_at / ETag to prevent lost updates
+
+  Day 4 — DELETE and bulk operations
+    DELETE /parcels/{id}
+      - Soft delete; blocked if active jobs exist (409 with explanation)
+      - Restore endpoint + trash view retained for 30 days
+    POST /parcels/bulk
+      - Bulk: delete, change crop type, change status, export, assign tags
+      - Select-all-matching-filter semantics, not just select-on-page
+    GET /parcels/export  -> GeoJSON, KML, Shapefile, CSV, PDF map sheet
+
+  Day 5 — Attachments and tags
+    [ ] parcel_attachments: photos, PDFs, soil analyses; presigned upload,
+        virus scan, thumbnail generation, download via presigned URL only
+    [ ] Tag/label system, colour-coded, filterable
+    [ ] Notes with author + timestamp
+
+WEEK 9 — Mobile field experience, tests, polish
+  Day 1-2 — Mobile-first parcel UI
+    [ ] The map editor must be usable one-handed on a phone in the field:
+        large tap targets, bottom sheet forms, gesture-friendly drawing,
+        no hover-dependent affordances
+    [ ] List view collapses to cards; filters move into a bottom drawer
+    [ ] Low-bandwidth mode: reduce tile quality, defer non-critical requests
+    [ ] Explicit, friendly offline error states (no silent failures)
+
+  Day 3 — Testing
+    [ ] API tests for every parcel endpoint incl. tenant isolation
+    [ ] Geometry edge cases: holes, multipolygons, dateline, tiny/huge areas,
+        invalid rings, wrong CRS, 50 MB shapefile
+    [ ] E2E (Playwright): draw -> save -> edit -> import -> export -> delete
+
+  Day 4 — Performance
+    [ ] Vector tile endpoint or simplified geometry at low zoom
+    [ ] Verify a 500-parcel org loads the map view in < 2s
+    [ ] N+1 query audit; add indexes as measured
+
+  Day 5 — MILESTONE M3
+    [ ] Client demo: import their real plot boundaries, draw one live
+    [ ] Feedback triage
+
+PHASE 3 ACCEPTANCE
+  - A user can draw, import, edit, search, export and delete parcels.
+  - Areas computed by the app match the client's reference values (±1%).
+  - The map editor is genuinely usable on a phone.
+
+
+================================================================================
+PHASE 4 — PRESCRIPTION MAPS  (Weeks 10-11)
+================================================================================
+Goal: ingest variable-rate prescription maps, validate them, show them, and
+export them in the format the client's drones actually consume.
+NOTE: confirm the drone fleet (DJI Agras / XAG / other) before Week 10 Day 1 —
+it determines the export target. See RISK R-01.
+
+WEEK 10 — Ingest and parse
+  Day 1 — Schema
+    [ ] prescription_maps: id, organization_id, parcel_id, name, version,
+        source_format, source_file_key, status (UPLOADING/PARSING/READY/FAILED),
+        rate_unit (L/ha, kg/ha), min_rate, max_rate, avg_rate, total_volume,
+        zone_count, covered_area_ha, parse_error, created_by, created_at
+    [ ] prescription_zones: id, map_id, geometry (POLYGON), rate, zone_index,
+        area_ha, product_id (nullable)
+    [ ] Versioning: a new upload for the same parcel creates version N+1;
+        old versions retained and referenceable by historical jobs
+
+  Day 2-3 — Parser (Celery worker)
+    [ ] Supported inputs: Shapefile (.zip), GeoJSON, GeoTIFF (raster -> zones),
+        ISO-XML / ISOBUS TaskData, KML
+    [ ] Raster path: classify continuous raster into discrete rate zones,
+        configurable class count and breaks
+    [ ] Attribute mapping UI: choose which column carries the rate value and
+        which unit it is in; remember the mapping per organization
+    [ ] Validation rules, each surfaced as an actionable message:
+          - zones must lie within (or be clipped to) the parent parcel
+          - rates within configurable safe bounds
+          - no unclassified gaps above a coverage threshold
+          - geometry validity and CRS reprojection to 4326
+          - total volume sanity check vs parcel area
+    [ ] Failure handling: FAILED status with a human-readable reason and the
+        original file preserved for support
+
+  Day 4 — Visualization
+    [ ] Choropleth rendering of zones by rate, with a legend and colour ramp
+    [ ] Rate histogram + summary stats (min/max/avg/total volume)
+    [ ] Side-by-side compare of two versions
+    [ ] Toggle overlay against the parcel boundary and satellite imagery
+    [ ] Click a zone -> rate, area, computed volume for that zone
+
+  Day 5 — Export
+    [ ] GET /prescriptions/{id}/export?format=...
+        Targets: Shapefile, GeoJSON, ISO-XML, and the confirmed drone vendor
+        format; plus a printable PDF work sheet for the pilot
+    [ ] Unit conversion on export; explicit CRS declaration
+
+WEEK 11 — PRESCRIPTION MAP CRUD + manual authoring
+  Day 1 — Full CRUD
+    CREATE  POST   /parcels/{id}/prescriptions   (upload -> async parse)
+    READ    GET    /prescriptions/{id}           detail + zones + stats
+    LIST    GET    /prescriptions                filter by parcel, status, date,
+                                                 product; search; paginate
+    UPDATE  PATCH  /prescriptions/{id}           name, notes, rate unit,
+                                                 per-zone rate override
+    DELETE  DELETE /prescriptions/{id}           soft; blocked if referenced by
+                                                 a non-cancelled job
+    ACTION  POST   /prescriptions/{id}/duplicate
+            POST   /prescriptions/{id}/set-active
+
+  Day 2-3 — Manual prescription authoring (no file needed)
+    [ ] Uniform-rate map: one rate across the whole parcel, one click
+    [ ] Zone drawing: split a parcel into zones on the map, assign rates
+    [ ] Buffer/exclusion zones: draw a no-spray setback (watercourses,
+        dwellings, roads) with a distance parameter; auto-subtract from
+        sprayable area — feeds directly into Phase 6 compliance
+    [ ] Live recalculation of total volume as zones change
+
+  Day 4 — Testing
+    [ ] Parser fixtures for every supported format, including malformed files
+    [ ] Large-file handling (streaming, memory ceiling, timeout, retry)
+    [ ] Volume/area calculations verified against manual computation
+    [ ] E2E: upload -> map fields -> review -> approve -> export
+
+  Day 5 — MILESTONE M4
+    [ ] Client supplies real prescription files; ingest them on the call
+    [ ] Confirm the exported file loads correctly in their drone software
+        (this is the true acceptance test for this phase)
+
+PHASE 4 ACCEPTANCE
+  - Real client files parse, display correctly, and export in a format their
+    drone controller accepts without manual fixing.
+  - Invalid files fail loudly with a message a non-technical user understands.
+
+
+================================================================================
+PHASE 5 — SPRAY JOBS AND EXECUTION TRACKING  (Weeks 12-14)
+================================================================================
+Goal: the operational core — turn a parcel + prescription into scheduled,
+assigned, executed and recorded work.
+
+WEEK 12 — Job model and lifecycle
+  Day 1 — Schema
+    [ ] jobs: id, organization_id, code (human-readable, e.g. JOB-2026-0142),
+        parcel_id, parcel_geometry_snapshot, prescription_id (nullable),
+        product_id, dose, total_volume_planned, target_area_ha,
+        service_type, status, priority, scheduled_start, scheduled_end,
+        assigned_operator_id, drone_id, client_org_id, lead_id (origin),
+        notes, created_by, timestamps
+    [ ] job_events: append-only audit of every status change (who, when,
+        from, to, reason) — read-only to users, the legal spine of the record
+    [ ] flights: job_id, drone_id, started_at, ended_at, area_covered_ha,
+        volume_applied, battery_cycles   <-- EMPTY IN MVP, reserved for
+                                             the real-time monitoring roadmap
+    [ ] track_points: flight_id, ts, geom POINT, altitude, rate, speed
+                                             <-- EMPTY IN MVP, reserved
+    [ ] Status machine, enforced server-side:
+          DRAFT -> SCHEDULED -> IN_PROGRESS -> COMPLETED
+                             -> CANCELLED
+          COMPLETED -> VERIFIED (supervisor sign-off)
+          Any -> ON_HOLD -> back to previous
+        Illegal transitions return 409 with the allowed set.
+
+  Day 2 — Supporting catalogs (each a small full CRUD)
+    PRODUCT (plant protection product catalog)
+      CREATE/READ/LIST/UPDATE/DELETE  /products
+      Fields: commercial name, active ingredient, registration number,
+              authorized crops, dose range, pre-harvest interval, safety
+              interval, hazard class, SDS document, buffer distance required
+      Notes: registration number and dose range feed Phase 6 compliance and
+             job validation.
+    DRONE / EQUIPMENT
+      CREATE/READ/LIST/UPDATE/DELETE  /drones
+      Fields: model, serial, registration, tank capacity, spray width,
+              max flight time, maintenance due, status, assigned operator
+    OPERATOR PROFILE (extends User)
+      Certification/licence number, expiry date, authorized products,
+      authorized drone models. Expiry warnings surfaced in the dashboard.
+
+  Day 3-4 — JOB CRUD
+    CREATE  POST /jobs
+      - Wizard: select parcel -> select/attach prescription -> select product
+        and dose -> schedule window -> assign operator + drone -> review
+      - Server validations: operator certified for the product, drone capacity
+        vs required volume, no scheduling conflict for operator or drone,
+        product authorized for the parcel's crop, buffer zones respected
+      - Bulk create: one job per parcel from a multi-select
+      - Recurring jobs: repeat every N days/weeks with an end date
+    READ    GET /jobs/{id}
+      - Detail: map (parcel + prescription overlay), plan summary, assignment,
+        status timeline from job_events, attachments, treatment record,
+        weather at scheduled time
+    LIST    GET /jobs
+      - Views: table, calendar (day/week/month), map, kanban by status
+      - Filters: status, operator, drone, parcel, crop, product, client,
+        date range, priority, overdue
+      - Search by code, parcel name, client
+      - Sort and cursor pagination; saved views
+      - "My jobs today" default view for the OPERATOR role
+    UPDATE  PATCH /jobs/{id}
+      - Reschedule (drag on calendar), reassign, change priority, edit notes
+      - Locked fields once IN_PROGRESS; fully locked once VERIFIED
+    DELETE  DELETE /jobs/{id}
+      - DRAFT: hard-deletable. SCHEDULED: cancel with reason.
+      - COMPLETED/VERIFIED: never deletable (legal record) — 409 always.
+
+  Day 5 — Assignment and scheduling
+    [ ] Calendar with drag-and-drop rescheduling and conflict highlighting
+    [ ] Operator workload view; capacity warnings
+    [ ] Drone availability and maintenance blackout windows
+    [ ] Manual route order within a day (sequence the jobs) — deliberately
+        manual now; the automated planner slots in here later
+
+WEEK 13 — Execution tracking (the operator's field flow)
+  Day 1-2 — Field execution UI (mobile-first, this is the phone screen)
+    [ ] "Today" screen: assigned jobs, ordered, with parcel navigation link
+    [ ] Job start: POST /jobs/{id}/start
+          Captures: timestamp, GPS position, operator confirmation checklist
+          (licence valid, product correct, tank loaded, weather acceptable)
+    [ ] Pre-flight weather capture: wind speed and direction, temperature,
+        humidity — auto-fetched from a weather API, operator-confirmable.
+        Wind above the configured threshold BLOCKS start with an override
+        that requires a reason (this is both safety and legal evidence).
+    [ ] In-progress screen: elapsed time, pause/resume, progress notes,
+        photo capture, incident reporting
+    [ ] Job completion: POST /jobs/{id}/complete
+          Captures: end time, actual area treated, actual volume applied,
+          tank refills, deviation reason if actual differs from plan >10%,
+          completion photos, operator signature
+    [ ] Partial completion: mark treated sub-area, auto-generate a follow-up
+        job for the remainder
+    [ ] Cancellation with reason codes (weather, equipment, access, client)
+
+  Day 3 — Progress and status surfaces
+    [ ] Status timeline on the job detail, rendered from job_events
+    [ ] Progress percentage = area treated / target area
+    [ ] Live-ish status board for the office (polling now; the socket layer
+        for true real-time is a defined seam, implemented in the roadmap)
+    [ ] Notifications: job assigned, job started, job completed, job overdue,
+        job cancelled — in-app + email, per-user preferences
+
+  Day 4 — Client-facing job view
+    [ ] CLIENT role sees only their own organization's jobs
+    [ ] Read-only: schedule, status, map, completion evidence, treatment record
+    [ ] Job request: a client can REQUEST a job (creates a DRAFT for the team
+        to review) — closes the loop with the website's booking promise
+    [ ] Downloadable completion certificate (PDF) per job
+
+  Day 5 — Attachments and incidents
+    [ ] job_attachments: photos before/during/after, delivery notes, invoices
+    [ ] incidents: type, severity, description, photos, resolution, linked job
+    [ ] Incident CRUD with its own small list/detail UI
+
+WEEK 14 — Integration, testing, polish
+  Day 1 — Cross-entity integration
+    [ ] Parcel detail shows full job history; job counts on parcel list
+    [ ] Prescription shows the jobs that consumed it
+    [ ] Deletion guards verified across all relationships
+    [ ] Consistent "code" generation (JOB-YYYY-NNNN) with no gaps or races
+
+  Day 2-3 — Testing
+    [ ] State machine tests: every legal transition, every illegal one
+    [ ] Permission tests per role per endpoint (matrix-driven)
+    [ ] E2E: create parcel -> upload prescription -> create job -> assign ->
+        start on mobile viewport -> complete -> verify -> export record
+    [ ] Concurrency: two operators starting the same job; double-completion
+    [ ] Timezone correctness on scheduling (store UTC, render org timezone)
+
+  Day 4 — Performance and UX polish
+    [ ] Query optimization on the job list (the heaviest read in the app)
+    [ ] Loading skeletons, optimistic updates, error boundaries everywhere
+    [ ] Empty states with a clear next action on every list
+
+  Day 5 — MILESTONE M5
+    [ ] Full lifecycle demo with the client, run on a real phone
+
+PHASE 5 ACCEPTANCE
+  - A job goes from creation to verified completion, with every transition
+    recorded and attributable.
+  - An operator can run the whole field flow on a phone.
+  - Completed jobs cannot be deleted or silently edited.
+
+
+================================================================================
+PHASE 6 — TREATMENT REGISTER AND COMPLIANCE  (Week 15)
+================================================================================
+Goal: produce the legally required record of each application. This is a
+regulatory obligation for aerial application of plant protection products and
+is likely the app's strongest commercial differentiator.
+
+  Day 1 — Register schema and capture
+    [ ] treatment_records: job_id (1:1), parcel_id, parcel_geometry_snapshot,
+        crop, treated_area_ha, product_name, registration_number,
+        active_ingredient, dose, total_quantity_applied, application_method,
+        operator_name, operator_licence_number, drone_registration,
+        start_at, end_at, wind_speed, wind_direction, temperature, humidity,
+        buffer_distances_applied, justification/target pest,
+        pre_harvest_interval_days, safety_interval_days, reentry_datetime,
+        signed_by, signed_at, record_hash
+    [ ] Auto-populated on job completion from job + product + operator +
+        weather; the operator confirms rather than retypes.
+    [ ] Immutability: once signed, the record is append-only. Corrections are
+        made by a linked amendment record with a reason, never by overwrite.
+    [ ] record_hash over the canonical serialization, to evidence integrity.
+
+  Day 2 — Register CRUD (constrained by design)
+    CREATE  automatic on job completion (no manual create)
+    READ    GET  /treatment-records/{id}
+    LIST    GET  /treatment-records   filter by parcel, crop, product, operator,
+                                      date range, client; search; paginate
+    UPDATE  PATCH before signing only; after signing -> amendment endpoint
+            POST /treatment-records/{id}/amend  (reason required)
+    DELETE  never. Endpoint does not exist.
+    SIGN    POST /treatment-records/{id}/sign
+
+  Day 3 — Reporting and export
+    [ ] Field notebook ("cuaderno de campo") PDF per parcel per season
+    [ ] Per-job treatment certificate PDF, branded, with map and signature
+    [ ] CSV / XLSX export of the register with a configurable column set
+    [ ] Date-range and per-client compilations for audits and inspections
+    [ ] Structured export shaped for the national register submission format
+        (exact schema to be confirmed with the client's agronomist)
+
+  Day 4 — Compliance guardrails in the workflow
+    [ ] Block job start when the operator's licence is expired
+    [ ] Block job start when the product is not authorized for the crop
+    [ ] Warn on pre-harvest interval conflicts against the planting/harvest date
+    [ ] Enforce buffer/exclusion zones: the sprayable geometry excludes them
+    [ ] Re-entry interval displayed and recorded; client notified
+    [ ] Wind threshold enforcement (built in Phase 5, evidenced here)
+
+  Day 5 — MILESTONE M6
+    [ ] Review the generated register with the client's agronomist or
+        compliance advisor and correct field-level gaps
+    [ ] Document in docs/compliance.md exactly what is and is not covered
+
+PHASE 6 ACCEPTANCE
+  - Every completed job produces a complete, signed, tamper-evident record.
+  - The client can produce an inspection-ready export in under a minute.
+
+
+================================================================================
+PHASE 7 — DASHBOARD, METRICS, NOTIFICATIONS, SEARCH  (Week 16)
+================================================================================
+Goal: the "summary metrics" deliverable, plus the connective tissue that makes
+the app feel finished.
+
+  Day 1 — Metrics backend
+    [ ] Aggregation endpoints (GET /metrics/*) with date-range and org scoping
+    [ ] Materialized views or cached aggregates for the expensive rollups
+    [ ] Metrics defined:
+          - Jobs by status (open, scheduled, in progress, completed, cancelled)
+          - Hectares treated: this week / month / season, vs previous period
+          - Volume of product applied, by product
+          - Jobs completed per operator, per drone
+          - Average job duration; plan-vs-actual variance
+          - Upcoming jobs (next 7 days) and overdue jobs
+          - Parcels under management; total managed hectares
+          - Leads: new, conversion rate, source
+          - Compliance: licences expiring within 30 days, unsigned records,
+            drones with maintenance due
+
+  Day 2 — Dashboard UI (role-aware)
+    [ ] ORG_ADMIN: KPI tiles, jobs-over-time chart, hectares-by-crop breakdown,
+        operator leaderboard, alert panel, upcoming schedule
+    [ ] OPERATOR: today's jobs, this week's assignments, personal totals,
+        licence expiry warning
+    [ ] CLIENT: their parcels, their upcoming and past jobs, their treatment
+        records, quick "request a job" action
+    [ ] Every tile links through to the corresponding filtered list
+    [ ] Date-range selector applied consistently; responsive down to 320px
+    [ ] Charts: accessible (not colour-only), with tabular fallback
+
+  Day 3 — Global search and notifications
+    [ ] Command palette (Cmd/Ctrl-K): parcels, jobs, clients, products
+    [ ] Postgres full-text + trigram indexes; org-scoped results only
+    [ ] Notification centre: in-app list, read/unread, per-type email prefs
+    [ ] Digest email: daily schedule to operators, weekly summary to admins
+
+  Day 4 — Settings and administration
+    [ ] Organization settings: units, timezone, wind thresholds, job code
+        prefix, branding for PDFs, notification defaults
+    [ ] Catalog management landing pages (products, drones, service types)
+    [ ] Data export: full organization export (GDPR portability)
+    [ ] Account deletion request flow (GDPR erasure) with retention rules for
+        legally mandated records
+
+  Day 5 — MILESTONE M7 — feature freeze
+    [ ] Full feature walkthrough; no new features accepted after this point
+    [ ] Remaining issues triaged into "must fix" vs "post-launch backlog"
+
+PHASE 7 ACCEPTANCE
+  - Each role lands on a dashboard answering their first question of the day.
+  - Every metric is drillable to the underlying records.
+
+
+================================================================================
+PHASE 8 — HARDENING, DEPLOYMENT, DOCUMENTATION, HANDOVER  (Weeks 17-18)
+================================================================================
+Goal: turn a feature-complete app into a delivered, operable product.
+
+WEEK 17 — Security, performance, quality
+  Day 1-2 — Security review
+    [ ] Full pass over the OWASP Top 10 with findings logged and fixed
+    [ ] Authorization matrix re-verified endpoint by endpoint, role by role
+    [ ] IDOR sweep: every :id route tested with a foreign-org identifier
+    [ ] File upload security: type sniffing, size limits, malware scan,
+        no direct serving, presigned URLs with short TTL
+    [ ] Injection review: SQL (parameterized everywhere), XSS (no dangerously
+        SetInnerHTML), SSRF on any outbound fetch, path traversal on exports
+    [ ] Rate limiting on all mutating and auth endpoints
+    [ ] Secrets audit: nothing in the repo, all via environment/vault
+    [ ] Dependency vulnerability scan, upgrade or document accepted risk
+    [ ] Backup and restore tested by actually restoring into a clean database
+
+  Day 3 — Performance and load
+    [ ] Load test the job list, parcel map and dashboard at realistic volumes
+        (target: 50 orgs, 5,000 parcels, 20,000 jobs)
+    [ ] Slow-query log review; add the indexes the data actually needs
+    [ ] Frontend budgets re-checked on the app routes
+    [ ] Image/tile caching, gzip/brotli, HTTP/2
+
+  Day 4 — QA sweep
+    [ ] Full regression across every role on every major flow
+    [ ] Cross-browser and real-device re-test
+    [ ] Accessibility re-audit of the app (the site was done in Phase 1)
+    [ ] Spanish copy proofread throughout; consistent terminology
+    [ ] Error message review: every failure state readable by a farmer
+
+  Day 5 — Buffer
+    [ ] Deliberately unscheduled. Absorbs overflow. If unused, spend it on
+        the deferred cosmetic backlog from M1/M7.
+
+WEEK 18 — Deployment and handover
+  Day 1 — Production infrastructure
+    [ ] Production Dockerfiles: multi-stage, non-root user, minimal base,
+        healthchecks, pinned versions
+    [ ] docker-compose.prod.yml (or the client's chosen orchestration)
+    [ ] Reverse proxy + TLS (Caddy/Traefik/nginx), auto-renewing certificates
+    [ ] Managed Postgres with PostGIS, automated daily backups, PITR
+    [ ] Object storage bucket with lifecycle rules and restricted access
+    [ ] Environment separation: staging vs production, no shared secrets
+    [ ] Zero-downtime deploy script; documented rollback procedure
+    [ ] Migration strategy: expand-then-contract, never destructive in one step
+
+  Day 2 — Observability and operations
+    [ ] Error tracking with alerting to the client's channel
+    [ ] Uptime monitoring on /health/ready
+    [ ] Structured JSON logging with request IDs and log retention
+    [ ] Metrics: request latency, error rate, queue depth, worker failures
+    [ ] Runbook: common failures and their fixes
+
+  Day 3 — Documentation (a stated deliverable)
+    [ ] README: what it is, prerequisites, local setup, env vars, make targets,
+        test/lint commands, deploy procedure, troubleshooting
+    [ ] docs/architecture.md with a system diagram and ADRs for key decisions
+    [ ] docs/api.md — OpenAPI spec published, Swagger UI on staging
+    [ ] docs/data-model.md — ER diagram plus field-level notes
+    [ ] docs/security.md — auth model, permission matrix, threat notes
+    [ ] docs/compliance.md — what the treatment register does and does not cover
+    [ ] docs/operations.md — backup, restore, scaling, incident runbook
+    [ ] Inline docstrings on all public modules; typed interfaces throughout
+    [ ] CHANGELOG.md and a tagged v1.0.0 release
+
+  Day 4 — Admin guide and explainer video (stated deliverables)
+    [ ] Admin guide (PDF + in-app help): user management, catalogs, parcels,
+        prescriptions, jobs, register export, settings, troubleshooting.
+        Screenshot-led, written for a non-technical administrator, in Spanish.
+    [ ] Explainer video, 8-12 minutes, screen recording with Spanish voiceover:
+          1. Overview and login
+          2. Creating and importing parcels
+          3. Uploading a prescription map
+          4. Creating and assigning a job
+          5. Executing a job from a phone in the field
+          6. Reading the dashboard and exporting the treatment register
+    [ ] Short role-specific clips (2-3 min) for operators and clients
+
+  Day 5 — Handover — MILESTONE M8
+    [ ] Production deploy and smoke test
+    [ ] Seed the real catalogs (products, drones, operators) with the client
+    [ ] Live training session with the team; record it
+    [ ] Transfer repository ownership, infrastructure accounts, DNS, secrets
+    [ ] Sign-off checklist against the deliverables list below
+    [ ] Agree the post-launch support window and the backlog for phase 2
+
+
+================================================================================
+2. CRUD COVERAGE MATRIX
+================================================================================
+Legend: C=create R=read/detail L=list+filter+search U=update D=delete
+        S=special actions   n/a = intentionally not exposed
+
+  ENTITY                 C    R    L    U    D    SPECIAL ACTIONS
+  ---------------------  ---  ---  ---  ---  ---  ------------------------------
+  Organization           C    R    L    U    D    logo upload, settings
+  User / Membership      C    R    L    U    D    invite, resend, role change,
+                                                  deactivate, change password
+  Lead (public form)     C    R    L    U    D    convert to customer, assign,
+                                                  status pipeline, notes
+  Parcel                 C    R    L    U    D    import, export, duplicate,
+                                                  bulk ops, geometry edit,
+                                                  attachments, tags, restore
+  Parcel Zone            C    R    L    U    D    buffer/exclusion draw
+  Prescription Map       C    R    L    U    D    parse, validate, versions,
+                                                  compare, duplicate, export,
+                                                  set-active, manual authoring
+  Prescription Zone      C    R    L    U    D    rate override, split/merge
+  Product (PPP)          C    R    L    U    D    SDS upload, authorized crops
+  Drone / Equipment      C    R    L    U    D    maintenance windows, status
+  Operator Profile       C    R    L    U    D    licence + expiry tracking
+  Job                    C    R    L    U    D*   start, pause, complete,
+                                                  cancel, verify, reschedule,
+                                                  reassign, bulk create,
+                                                  recurring, client request,
+                                                  certificate PDF
+                                                  (*D blocked once completed)
+  Job Event (audit)      auto R    L    n/a  n/a  read-only timeline
+  Treatment Record       auto R    L    U*   n/a  sign, amend, export PDF/CSV
+                                                  (*U before signing only)
+  Incident               C    R    L    U    D    resolve, attach photos
+  Attachment             C    R    L    U    D    presigned up/download, scan
+  Notification           auto R    L    U    D    mark read, preferences
+  Saved View             C    R    L    U    D    per-user list filters
+  Gallery Item (site)    C    R    L    U    D    ordering, publish/unpublish
+  Service Page (site)    C    R    L    U    D    publish, SEO fields
+
+  Every LIST above includes: text search, field filters, sort, cursor
+  pagination, empty state, loading state, error state, and CSV export.
+  Every CREATE/UPDATE includes: client + server validation, optimistic
+  concurrency where relevant, and an audit-log entry.
+  Every DELETE is a soft delete with a restore path, except where the record
+  is legally protected (treatment records) or trivially disposable (drafts).
+
+
+================================================================================
+3. RISK REGISTER
+================================================================================
+  ID    RISK                              IMPACT  MITIGATION
+  ----  --------------------------------  ------  ------------------------------
+  R-01  Drone fleet / prescription        HIGH    Confirm the fleet before
+        format unknown; export target             Week 10. If unresolved by
+        wrong                                     then, build GeoJSON+Shapefile
+                                                  first and treat the vendor
+                                                  format as a change request.
+  R-02  Self-hosted video destroys the    HIGH    External streaming provider
+        load-speed requirement                    decided in Phase 0; budget the
+                                                  subscription with the client.
+  R-03  Compliance field set incomplete   HIGH    Review with the client's
+        for the national register                 agronomist in Phase 6 Day 5;
+                                                  schema is additive-friendly.
+  R-04  Client content (copy, photos,     MED     Hard deadline end of Week 2;
+        video, brand) arrives late                build with placeholders and
+                                                  swap. Delay is day-for-day.
+  R-05  Client demands a full CMS         MED     Scoped as MDX. A CMS is a
+        mid-project                               +4-5 day change request.
+  R-06  Scope creep from the deferred     MED     Feature freeze at M7 is
+        roadmap (route planning, live             contractual. Roadmap items are
+        telemetry)                                separate engagements.
+  R-07  Geospatial performance at scale   MED     Vector tiles + simplification
+                                                  planned in Phase 3 Week 9;
+                                                  load tested in Phase 8.
+  R-08  Review turnaround slower than     MED     Milestones are demo-gated;
+        2 business days                            communicate slippage weekly.
+  R-09  Weather API dependency            LOW     Abstract behind an interface;
+        (cost, reliability, coverage)             manual entry always available
+                                                  as a fallback.
+  R-10  Single developer bus factor       LOW     Everything documented as it is
+                                                  built; no undocumented deploys.
+
+
+================================================================================
+4. DELIVERABLES CHECKLIST (maps to the client brief)
+================================================================================
+  [ ] Responsive promotional website
+        [ ] Home, Services (index + detail), Gallery (photo + video),
+            Contact / quote-booking form, legal pages
+        [ ] Responsive 320px -> 1920px, verified on real devices
+        [ ] Lighthouse mobile Performance >= 90
+  [ ] Web application MVP
+        [ ] User authentication with roles and multi-tenant isolation
+        [ ] Parcel management panel (full CRUD + import/export + map editor)
+        [ ] Prescription map management (upload, parse, visualize, export)
+        [ ] Job management panel (full lifecycle + field execution)
+        [ ] Treatment register with compliance export
+        [ ] Summary metrics dashboard, role-aware
+  [ ] Deployment
+        [ ] Dockerfiles and compose files for dev and production
+        [ ] Deploy and rollback scripts, CI/CD pipeline
+        [ ] README with complete installation instructions
+  [ ] Documentation
+        [ ] Architecture, data model, API (OpenAPI), security, compliance,
+            operations runbook
+        [ ] Code fully typed, linted, and documented; CI enforces it
+  [ ] Training
+        [ ] Administrator guide (Spanish, PDF + in-app)
+        [ ] Explainer video (8-12 min) + role-specific short clips
+  [ ] Repository
+        [ ] Private Git repo, conventional commits, tagged v1.0.0 release,
+            ownership transferred to the client
+
+
+================================================================================
+5. WEEK-BY-WEEK SUMMARY
+================================================================================
+  W1   Foundation: repo, CI, docker, linting, design system            [M0]
+  W2   Site: content model, home, services
+  W3   Site: gallery, quote form, legal pages
+  W4   Site: SEO, performance, responsive QA, a11y, launch             [M1]
+  W5   Auth: login, refresh, reset, invitations, RBAC, tenancy
+  W6   Org + user + lead CRUD, security headers                        [M2]
+  W7   Parcels: geospatial schema, map component, import pipeline
+  W8   Parcels: full CRUD, filters, bulk ops, export, attachments
+  W9   Parcels: mobile UX, tests, performance                          [M3]
+  W10  Prescriptions: schema, parser, visualization, export
+  W11  Prescriptions: CRUD, manual authoring, buffer zones, tests      [M4]
+  W12  Jobs: schema, state machine, catalogs, job CRUD, scheduling
+  W13  Jobs: field execution flow, tracking, notifications, client view
+  W14  Jobs: integration, testing, polish                              [M5]
+  W15  Treatment register, compliance guardrails, exports              [M6]
+  W16  Dashboard, metrics, search, settings, feature freeze            [M7]
+  W17  Security review, load testing, QA sweep, buffer day
+  W18  Production deploy, observability, docs, guide, video, handover  [M8]
+
+================================================================================
+END OF DOCUMENT
+================================================================================

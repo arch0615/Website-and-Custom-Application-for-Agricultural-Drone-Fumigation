@@ -1,0 +1,87 @@
+[project]
+name = "agrodron-api"
+version = "1.0.0"
+description = "AgroDron — API for agricultural drone spraying operations"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "email-validator>=2.2",
+    "sqlalchemy>=2.0.35",
+    "geoalchemy2>=0.15",
+    "alembic>=1.13",
+    "psycopg[binary]>=3.2",
+    "shapely>=2.0",
+    "pyproj>=3.6",
+    "python-multipart>=0.0.12",
+    "pyjwt>=2.9",
+    "argon2-cffi>=23.1",
+    "celery[redis]>=5.4",
+    "redis>=5.1",
+    "boto3>=1.35",
+    "httpx>=0.27",
+    "jinja2>=3.1",
+    "python-slugify>=8.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3",
+    "pytest-cov>=5.0",
+    "ruff>=0.7",
+    "mypy>=1.13",
+    "types-python-slugify",
+    "boto3-stubs[s3]",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+# ----------------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+exclude = ["alembic/versions", ".venv", "venv", "storage", "build", "dist"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "C4", "SIM", "RUF", "ARG", "PTH"]
+ignore = ["B008", "RUF012", "N818"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["ARG001", "ARG002"]
+"app/models/*" = ["RUF012"]
+# These modules embed HTML/print templates as string literals; wrapping the
+# lines would corrupt the markup, and en dashes are correct Spanish typography.
+"app/services/email.py" = ["E501", "RUF001"]
+"app/services/exports.py" = ["E501", "RUF001"]
+"app/services/compliance.py" = ["RUF001"]
+"app/services/prescription_parser.py" = ["RUF001"]
+"app/seed.py" = ["E501"]
+
+# ----------------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.12"
+plugins = ["pydantic.mypy"]
+warn_unused_configs = true
+disallow_untyped_defs = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = false
+ignore_missing_imports = true
+exclude = ["alembic/", "tests/"]
+
+# --------------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.coverage.run]
+source = ["app"]
+omit = ["app/seed.py", "alembic/*"]

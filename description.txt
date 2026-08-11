@@ -1,0 +1,11 @@
+Se requiere el desarrollo de un sitio web moderno y limpio para presentar un servicio de fumigación agrícola con drones. El sitio incluirá páginas públicas que describan el servicio, una galería con fotos y vídeos de proyectos, y un formulario para que los agricultores soliciten presupuestos o contraten trabajos directamente.
+
+Adicionalmente, el proyecto contempla una aplicación web personalizada, accesible tras iniciar sesión, para uso interno del equipo y de los clientes. La primera versión (MVP) de esta aplicación debe permitir la creación de parcelas, la carga de mapas de prescripción, la generación de trabajos de fumigación y el seguimiento de su ejecución. La arquitectura del código debe ser escalable para integrar futuras funcionalidades como la planificación automatizada de rutas, el monitoreo en tiempo real y el análisis de datos e informes.
+
+Los requisitos no negociables incluyen alta seguridad, diseño responsivo para garantizar una experiencia óptima en cualquier dispositivo (especialmente móviles en el campo), y una velocidad de carga rápida. Se prefieren tecnologías como React o Vue para el front-end, y una API ligera desarrollada en Node.js, Python (FastAPI) o una tecnología de servidor compatible. El código fuente deberá alojarse en un repositorio privado de Git, estar completamente documentado y adherirse a las normas de estilo (linting).
+
+Entregables esperados:
+- Sitio web promocional responsivo (páginas de inicio, servicios, galería, formulario de contacto/reserva).
+- MVP de la aplicación web con autenticación de usuarios, panel de gestión de parcelas y trabajos, y métricas resumidas.
+- Scripts de despliegue o archivos Docker con instrucciones de instalación (README).
+- Guía breve para administradores y vídeo explicativo del funcionamiento de la aplicación.

@@ -1,0 +1,131 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  }
+
+  * {
+    @apply border-ink-200;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-white text-ink-800 antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Visible focus for every interactive element — keyboard users must never
+     have to guess where they are. */
+  :focus-visible {
+    @apply outline-none ring-2 ring-brand-600 ring-offset-2 ring-offset-white;
+  }
+
+  h1, h2, h3, h4 {
+    @apply font-semibold tracking-tight text-ink-900;
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+
+  /* Sunlight readability: field screens need maximum contrast. */
+  @media (prefers-contrast: more) {
+    body {
+      @apply text-ink-900;
+    }
+  }
+}
+
+@layer components {
+  .container-page {
+    @apply mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8;
+  }
+
+  .surface {
+    @apply rounded-card border border-ink-200 bg-white shadow-card;
+  }
+
+  .skeleton {
+    @apply relative overflow-hidden rounded bg-ink-100;
+  }
+
+  .skeleton::after {
+    @apply absolute inset-0 animate-shimmer bg-gradient-to-r from-transparent via-white/70 to-transparent;
+    content: '';
+  }
+
+  .prose-content {
+    @apply max-w-prose text-ink-600 leading-relaxed;
+  }
+
+  .prose-content h2 {
+    @apply mt-8 mb-3 text-xl;
+  }
+
+  .prose-content h3 {
+    @apply mt-6 mb-2 text-lg;
+  }
+
+  .prose-content p {
+    @apply mb-4;
+  }
+
+  .prose-content ul,
+  .prose-content ol {
+    @apply mb-4 space-y-1 pl-5;
+  }
+
+  .prose-content ul {
+    @apply list-disc;
+  }
+
+  .prose-content ol {
+    @apply list-decimal;
+  }
+
+  .prose-content strong {
+    @apply font-semibold text-ink-800;
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  /* Horizontal scroll is confined to the element that needs it; the page
+     body must never scroll sideways on a phone. */
+  .scroll-x {
+    @apply -mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0;
+  }
+}
+
+/* MapLibre: keep its controls consistent with the design system. */
+.maplibregl-ctrl-group {
+  @apply overflow-hidden rounded-lg border border-ink-200 shadow-card;
+}
+
+.maplibregl-ctrl-group button {
+  @apply h-9 w-9;
+}
+
+.maplibregl-ctrl-attrib {
+  @apply text-2xs;
+}
